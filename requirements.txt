@@ -1,0 +1,8 @@
+# Dependencias de runtime del Pre-Validador OPS.
+pandas==3.0.0
+openpyxl==3.1.5
+pyxlsb==1.0.10
+
+# Dependencias de desarrollo/build (no se necesitan para correr el .bat).
+pytest==9.1.1
+pyinstaller

@@ -4,11 +4,25 @@ from validador import concatenar_datos, validar_largo_campos, validar_columna_ti
 from Configuracion_parametros import *
 from validador.utils import formato_para_columnas
 from datetime import datetime
+from typing import Callable, List, NamedTuple
 import os
 import re
 from validador.montos_mayores import montos_mayores
 from reporteria.reporte_consolidado import consolidar_reportes   # Solo importamos lo necesario
 from reporteria.usuario import obtener_nombre_real_usuario   # Solo importamos lo necesario
+
+
+class PasoValidacion(NamedTuple):
+    """Un paso de la secuencia de validaciones: qué corre, qué mostrar/loggear si falla, y qué reporte formatear."""
+    encabezado_log: str
+    mensaje_progreso: str
+    funcion: Callable[[], None]
+    mensaje_falla: str
+    ruta_reporte: str
+    hoja: str
+    columnas_formato: list
+    cuenta_como_error: bool = True
+    etiqueta_log: str = "error"
 
 
 errores_totales = 0  # Contador global de errores encontrados
@@ -54,262 +68,151 @@ try:
     escribir(f"Proceso: {nombre_proceso} | Autor: {autor}")
     # ----------------------------------------------------------------
     
-    # 02 - VALIDACIÓN DE LARGO DE CAMPOS
-    print("=" * 115)
-    try:
-        escribir("Validando largo de campos...\n")
-        validar_largo_campos(df)
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Vaya! Se han encontrado errores en la validación de largo de campos.\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------02 - Validación de largo de campos.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-            
-    if os.path.exists(ruta_error_largo_campos):
-        # formatar las columnas con el error detectado
-        formato_para_columnas(ruta_error_largo_campos,"Errores Largo Campos",columnas_formato=['Fila en Excel','__archivo_origen','Causal', 'campo_evento', 'descripcion'])
-        
-    print("=" * 115)
-    # 03 - VALIDACIÓN DE CAMPOS ESPECÍFICOS (Ejemplo: columna 'tipo')
-    try:
-        
-        escribir("Validando valores de columna 'tipo'...\n")
-        validar_columna_tipo(df)
+    # 02-09 y ALERTA_DUPLICADOS - SECUENCIA DE VALIDACIONES DE CAMPOS
+    #
+    # Cada paso corre de forma independiente: si uno falla, se registra el
+    # error/alerta y se continúa con el siguiente (comportamiento idéntico al
+    # de los bloques try/except individuales que reemplaza esta lista).
+    PASOS_VALIDACION: List[PasoValidacion] = [
+        PasoValidacion(
+            encabezado_log="02 - Validación de largo de campos.",
+            mensaje_progreso="Validando largo de campos...\n",
+            funcion=lambda: validar_largo_campos(df),
+            mensaje_falla="Vaya! Se han encontrado errores en la validación de largo de campos.\n",
+            ruta_reporte=ruta_error_largo_campos,
+            hoja="Errores Largo Campos",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="03 - Validación de campos específicos.",
+            mensaje_progreso="Validando valores de columna 'tipo'...\n",
+            funcion=lambda: validar_columna_tipo(df),
+            mensaje_falla="Ups! Se han encontrado errores en la validación de la columna 'tipo'.\n",
+            ruta_reporte=ruta_columna_tipo,
+            hoja="Errores Columna Tipo",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="04 - Validación de campos vacíos.",
+            mensaje_progreso="Validando campos vacíos...\n",
+            funcion=lambda: validar_campos_vacios(df),
+            mensaje_falla="Oh no! Se han encontrado campos vacíos que requieren atención.\n",
+            ruta_reporte=ruta_alertas,
+            hoja="Alertas Campos Vacíos",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+            etiqueta_log="alerta",
+        ),
+        PasoValidacion(
+            encabezado_log="05 - Validación de decimales en campos de valor.",
+            mensaje_progreso="Validando redondeo de valores en campos de valor...\n",
+            funcion=lambda: validar_redondeo_valores(df),
+            mensaje_falla="valores con decimales que no estan redondeados a 2 decimales Detectados.\n",
+            ruta_reporte=ruta_redondeo,
+            hoja="Errores Valor Ajuste",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="06 - Validación de inicio de campo 'numero de la cuenta'.",
+            mensaje_progreso="Validando inicio de campo 'numero de la cuenta'...\n",
+            funcion=lambda: validar_inicio_numero_cuenta(df, "numero de la cuenta", ("1", "2")),
+            mensaje_falla="La columna de numero de la cuenta no inicia por los prefijos permitidos 1(Cuenta de ahorros) o 2(Cuenta corriente).\n",
+            ruta_reporte=ruta_inicio_campo,
+            hoja="Errores Inicio Campo",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="07 - errores_entidad_de_cuenta.",
+            mensaje_progreso="Validando el campo 'entidad de la cuenta'...\n",
+            funcion=lambda: validar_entidad_cuenta(df),
+            mensaje_falla="Se encontraron valores no permitidos en la columna 'entidad de la cuenta' (diferentes de 0013).\n",
+            ruta_reporte=ruta_entidad_cuenta,
+            hoja="Errores Entidad Cuenta",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="08 - errores_filler.",
+            mensaje_progreso="Validando el campo 'filler'...\n",
+            funcion=lambda: validar_filler(df),
+            mensaje_falla="Se encontraron valores no permitidos en la columna 'filler' (diferentes de 0).\n",
+            ruta_reporte=ruta_filler,
+            hoja="Errores Filler",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="09 - errores_justificacion_contable.",
+            mensaje_progreso="Validando el campo 'justificacion contable' sea coincidente con el campo 'tipo'...\n",
+            funcion=lambda: validar_justificacion_contable(df),
+            mensaje_falla="Se encontraron valores no permitidos y/o no coincidentes en la columna 'justificacion contable' con el campo 'tipo' (diferentes a los establecidos).\n",
+            ruta_reporte=ruta_justificacion_contable,
+            hoja="Errores Justificacion Contable",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'Causal', 'campo_evento', 'descripcion'],
+        ),
+        PasoValidacion(
+            encabezado_log="ALERTA_DUPLICADOS.",
+            mensaje_progreso="Validando la tapa de OPS para verificar duplicados...\n",
+            funcion=lambda: validar_duplicados(df),
+            mensaje_falla="Se encontraron valores duplicados -> 🚧¡REVISA TU ARCHIVO ANTES DE MONTAR EN LA RUTA! Se pueden encontrar transacciones duplicadas fuera del proceso habitual.🚧\n",
+            ruta_reporte=ruta_duplicados,
+            hoja="Alerta Duplicados",
+            columnas_formato=['Fila en Excel', '__archivo_origen', 'campo_evento', 'descripcion'],
+            cuenta_como_error=False,
+        ),
+    ]
 
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Ups! Se han encontrado errores en la validación de la columna 'tipo'.\n")
-        escribir(error_msg)
-
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------03 - Validación de campos específicos.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-
-        if os.path.exists(ruta_columna_tipo):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_columna_tipo,"Errores Columna Tipo",columnas_formato=['Fila en Excel','__archivo_origen', 'campo_evento', 'descripcion'])
-    print("=" * 115)
-    #04 - VALIDACIÓN DE CAMPOS VACÍOS
-    try:
-        
-        escribir("Validando campos vacíos...\n")
-        validar_campos_vacios(df)
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Oh no! Se han encontrado campos vacíos que requieren atención.\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------04 - Validación de campos vacíos.--------\n")
-            f.write(f"\nLog de alerta: {datetime.now()} - {error_msg}\n")
-        
-        if os.path.exists(ruta_alertas):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_alertas,"Alertas Campos Vacíos",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal','campo_evento', 'descripcion']) 
-        
-    print("=" * 115)
-    #05 VALIDACIÓN DE DECIMALES EN CAMPOS DE VALOR
-    try:
-        escribir("Validando redondeo de valores en campos de valor...\n")
-        validar_redondeo_valores(df)
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("valores con decimales que no estan redondeados a 2 decimales Detectados.\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------05 - Validación de decimales en campos de valor.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-        
-        if os.path.exists(ruta_redondeo):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_redondeo,"Errores Valor Ajuste",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal', 'campo_evento', 'descripcion'])
-    
-    print("=" * 115)
-    #06 VALIDACIÓN DE INICIO DE CAMPO NUMERO DE CUENTA
-    try:
-        escribir("Validando inicio de campo 'numero de la cuenta'...\n")
-        validar_inicio_numero_cuenta(df, "numero de la cuenta", ("1","2"))
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("La columna de numero de la cuenta no inicia por los prefijos permitidos 1(Cuenta de ahorros) o 2(Cuenta corriente).\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------06 - Validación de inicio de campo 'numero de la cuenta'.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-            
-        if os.path.exists(ruta_inicio_campo):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_inicio_campo,"Errores Inicio Campo",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal', 'campo_evento', 'descripcion'])
-        
-    print("=" * 115)
-    #07 VALIDACIÓN DE ENTIDAD CUENTA
-    try:
-        escribir("Validando el campo 'entidad de la cuenta'...\n")
-        validar_entidad_cuenta(df)
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Se encontraron valores no permitidos en la columna 'entidad de la cuenta' (diferentes de 0013).\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------07 - errores_entidad_de_cuenta.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-            
-        if os.path.exists(ruta_entidad_cuenta):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_entidad_cuenta,"Errores Entidad Cuenta",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal', 'campo_evento', 'descripcion'])
-
-    print("=" * 115)
-    #08 VALIDACIÓN DE FILLER
-    try:
-        escribir("Validando el campo 'filler'...\n")
-        validar_filler(df)
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Se encontraron valores no permitidos en la columna 'filler' (diferentes de 0).\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------08 - errores_filler.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-            
-        if os.path.exists(ruta_filler):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_filler,"Errores Filler",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal', 'campo_evento', 'descripcion'])
-        
-    print("=" * 115)
-    #09 VALIDACIÓN DE TIPO
-    try:
-        escribir("Validando el campo 'justificacion contable' sea coincidente con el campo 'tipo'...\n")
-        validar_justificacion_contable(df)
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Se encontraron valores no permitidos y/o no coincidentes en la columna 'justificacion contable' con el campo 'tipo' (diferentes a los establecidos).\n")
-        escribir(error_msg)
-        
-        errores_totales += 1  # Incrementar el contador de errores
-        print(f"Errores totales hasta ahora: {errores_totales}\n")
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------09 - errores_justificacion_contable.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-            
-        if os.path.exists(ruta_justificacion_contable):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_justificacion_contable,"Errores Justificacion Contable",columnas_formato=['Fila en Excel','__archivo_origen', 'Causal', 'campo_evento', 'descripcion'])
-    
-    print("=" * 115)
-    # VALIDACIÓN DE DUPLICADOS
-    try:
-        escribir("Validando la tapa de OPS para verificar duplicados...\n")
-        validar_duplicados(df)
-        
-    except Exception as e:
-        error_msg = str(e)
-        
-        escribir("Se encontraron valores duplicados -> 🚧¡REVISA TU ARCHIVO ANTES DE MONTAR EN LA RUTA! Se pueden encontrar transacciones duplicadas fuera del proceso habitual.🚧\n")
-        escribir(error_msg)
-        
-        with open(
-            ruta_error_txt,
-            "a", encoding="utf-8"
-        ) as f:
-            f.write("\n-------ALERTA_DUPLICADOS.--------\n")
-            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-
-        if os.path.exists(ruta_duplicados):
-            # formatar las columnas con el error detectado
-            formato_para_columnas(ruta_duplicados,"Alerta Duplicados",columnas_formato=['Fila en Excel','__archivo_origen', 'campo_evento', 'descripcion'])
-
-    # MONTOS MAYORES DE NUMERO DE LA CUENTA
-    print("=" * 115)
-    print("\nAntes de validar el detalle de Montos mayores.")
-    while True:
+    for paso in PASOS_VALIDACION:
+        print("=" * 115)
         try:
-
-            if nombre_proceso == "CBS_L60":
-                escribir("Creando el detalle de montos mayores a 1 millon...\n")
-                montos_mayores(df,1000000,ruta_monto_mayor, f'Recuerda confirmar que los valores indicados en este archivo coincidan con los relacionados en la OPS para el proceso {nombre_proceso}' )
-            elif nombre_proceso != "CBS_L60":
-                escribir("Creando el detalle de montos mayores a 3 millones...\n")
-                montos_mayores(df,3000000,ruta_monto_mayor, f'Recuerda confirmar que los valores indicados en este archivo coincidan con los relacionados en la OPS para el proceso {nombre_proceso}' )
-            else:
-                escribir("Ingreso un valor errado, intente nuevamente.")
-                continue
-
-            if os.path.exists(ruta_monto_mayor):
-                formato_para_columnas(ruta_monto_mayor,"Sheet1", columnas_formato=['numero de la cuenta','cantidad_registros','suma_valor'])
-            
+            escribir(paso.mensaje_progreso)
+            paso.funcion()
         except Exception as e:
             error_msg = str(e)
-            
-            escribir("Se encontro columnas no coincidente con las establecidas de nombre 'numero de la cuenta' y/o 'valor ajuste'.\n")
+
+            escribir(paso.mensaje_falla)
             escribir(error_msg)
 
-            errores_totales += 1
+            if paso.cuenta_como_error:
+                errores_totales += 1  # Incrementar el contador de errores
+                print(f"Errores totales hasta ahora: {errores_totales}\n")
+
             with open(
                 ruta_error_txt,
                 "a", encoding="utf-8"
             ) as f:
-                f.write("\n-------DETALLE DE MONTOS MAYORES.--------\n")
-                f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
-        break
-    print("=" * 115) 
+                f.write(f"\n-------{paso.encabezado_log}--------\n")
+                f.write(f"\nLog de {paso.etiqueta_log}: {datetime.now()} - {error_msg}\n")
+
+            if os.path.exists(paso.ruta_reporte):
+                # formatar las columnas con el error detectado
+                formato_para_columnas(paso.ruta_reporte, paso.hoja, columnas_formato=paso.columnas_formato)
+
+    # MONTOS MAYORES DE NUMERO DE LA CUENTA
+    print("=" * 115)
+    print("\nAntes de validar el detalle de Montos mayores.")
+    try:
+        if nombre_proceso == "CBS_L60":
+            escribir("Creando el detalle de montos mayores a 1 millon...\n")
+            montos_mayores(df,1000000,ruta_monto_mayor, f'Recuerda confirmar que los valores indicados en este archivo coincidan con los relacionados en la OPS para el proceso {nombre_proceso}' )
+        else:
+            escribir("Creando el detalle de montos mayores a 3 millones...\n")
+            montos_mayores(df,3000000,ruta_monto_mayor, f'Recuerda confirmar que los valores indicados en este archivo coincidan con los relacionados en la OPS para el proceso {nombre_proceso}' )
+
+        if os.path.exists(ruta_monto_mayor):
+            formato_para_columnas(ruta_monto_mayor,"Sheet1", columnas_formato=['numero de la cuenta','cantidad_registros','suma_valor'])
+
+    except Exception as e:
+        error_msg = str(e)
+
+        escribir("Se encontro columnas no coincidente con las establecidas de nombre 'numero de la cuenta' y/o 'valor ajuste'.\n")
+        escribir(error_msg)
+
+        errores_totales += 1
+        with open(
+            ruta_error_txt,
+            "a", encoding="utf-8"
+        ) as f:
+            f.write("\n-------DETALLE DE MONTOS MAYORES.--------\n")
+            f.write(f"\nLog de error: {datetime.now()} - {error_msg}\n")
+    print("=" * 115)
 #------------------------------------------------------------------------------
     # RESULTADOS FINALES DE LA VALIDACIÓN
     print("=" * 115)

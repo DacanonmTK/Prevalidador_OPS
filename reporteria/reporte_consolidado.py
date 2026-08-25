@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
-from Configuracion_parametros import RUTA_SERVIDOR_REPORTES, NOMBRE_ARCHIVO_MAESTRO, escribir
+from Configuracion_parametros import base_path, RUTA_SERVIDOR_REPORTES, NOMBRE_ARCHIVO_MAESTRO, escribir
 
 # Columnas que se conservarán en el detalle del maestro (en el orden deseado)
 COLUMNAS_DETALLE_MAESTRO = [
@@ -127,7 +127,7 @@ def consolidar_reportes(nombre_proceso: str, autor: str, df_original: pd.DataFra
     con el nombre del autor) y actualizar el maestro siempre (con errores o con un
     registro de ejecución OK).
     """
-    base_local = Path(r"C:\Prevalidador")
+    base_local = Path(base_path)
     reporte_local = base_local / "reporte_consolidado.xlsx"
 
     archivos_error = {
@@ -287,8 +287,8 @@ def actualizar_maestro_servidor(nuevo_detalle: pd.DataFrame, metadatos: dict) ->
                 lock_file.unlink()
                 lock_file.touch()
                 lock_adquirido = True
-            except Exception:
-                pass
+            except Exception as e:
+                escribir(f"➖ No se pudo forzar la adquisición del lock del maestro: {e}")
 
     if not lock_adquirido:
         escribir("➖ No se pudo adquirir el lock. Se omite actualización del maestro.")
@@ -402,5 +402,5 @@ def actualizar_maestro_servidor(nuevo_detalle: pd.DataFrame, metadatos: dict) ->
         if lock_file.exists():
             try:
                 lock_file.unlink()
-            except Exception:
-                pass
+            except Exception as e:
+                escribir(f"➖ No se pudo liberar el lock del maestro ({lock_file}): {e}")

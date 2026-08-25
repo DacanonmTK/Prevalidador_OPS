@@ -16,7 +16,7 @@ def montos_mayores(
     if 'valor ajuste' not in df.columns:
         escribir(f"La columna llamada 'valor ajuste' no existe o esta mal nombrada dentro del archivo")
 
-    df['valor ajuste'] = pd.to_numeric(df['valor ajuste'])
+    df['valor ajuste'] = pd.to_numeric(df['valor ajuste'], errors="coerce")
     
     result = df.groupby('numero de la cuenta').agg(
         cantidad_registros=('numero de la cuenta','count'),

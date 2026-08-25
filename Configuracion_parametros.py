@@ -1,6 +1,17 @@
 from pathlib import Path
 import time as t
 import os
+import sys
+
+# La consola de Windows no siempre usa UTF-8 (algunas quedan en cp1252/850
+# según la configuración regional). Sin esto, cualquier escribir()/print() con
+# símbolos (✔️, ⚠️, 🚧, etc. - usados en todo el programa) puede lanzar
+# UnicodeEncodeError y detener la validación por un problema de consola, no
+# de datos. errors="replace" evita el crash mostrando "?" en el peor caso.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 # Definición de columnas ancla para la validación de filas válidas
 columna_ancla = [
@@ -80,15 +91,17 @@ base_path = Path(r"C:\Prevalidador")
 carpeta_archivos = base_path / "archivos"
 
 def crear_carpeta_si_no_existe(base_path, carpeta_archivos):
-    try:
-        for path in [base_path, carpeta_archivos]:
-            if not path.exists():
-                escribir(f"Creando carpeta: {path}")
-                path.mkdir(parents=True, exist_ok=True)
-            else:
-                continue
-    except Exception as e:
-        escribir(f"Error al crear carpetas: {e}")
+    for path in [base_path, carpeta_archivos]:
+        if path.exists():
+            continue
+        try:
+            escribir(f"Creando carpeta: {path}")
+            path.mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            raise Exception(
+                f"No se pudo crear la carpeta de trabajo en '{path}'. "
+                f"Verifique permisos de escritura. Detalle: {e}"
+            )
 
 # Función para imprimir texto con efecto de máquina de escribir
 def escribir(texto, velocidad=0.01):
@@ -118,7 +131,75 @@ ruta_duplicados = r"C:\Prevalidador\ALERTA_DUPLICADOS.xlsx"
 ruta_monto_mayor = r"C:\Prevalidador\montos_mayores.xlsx"
 
 
-# Ruta del servidor para reportes consolidados (ajustar según entorno)
-RUTA_SERVIDOR_REPORTES = r"C:\Users\dacanonm\OneDrive - Indra\Documentos\GitHub\Programa_OPS_pre-Validator_V2"
-NOMBRE_ARCHIVO_MAESTRO = "reporte_maestro.xlsx"  
+# Ruta del servidor para reportes consolidados (ajustable vía config.ini; ver bloque al final del archivo)
+RUTA_SERVIDOR_REPORTES = str(base_path / "ServidorReportes")
+NOMBRE_ARCHIVO_MAESTRO = "reporte_maestro.xlsx"
+
+# ---------------------------------------------------------------------------
+# Configuración externa opcional (config.ini)
+#
+# Todo lo definido arriba son los valores por defecto embebidos. Si existe un
+# "config.ini" junto al ejecutable (o junto a este archivo, en desarrollo),
+# sus valores de la sección [Rutas] los sobreescriben, sin necesidad de
+# recompilar. Un config.ini ausente, incompleto o corrupto nunca detiene la
+# validación: se conservan los defaults y solo se avisa por consola.
+# ---------------------------------------------------------------------------
+import sys
+import configparser
+
+
+def _ubicar_config_ini() -> Path:
+    if getattr(sys, "frozen", False):
+        directorio = Path(sys.executable).parent
+    else:
+        directorio = Path(__file__).resolve().parent
+    return directorio / "config.ini"
+
+
+def _recalcular_rutas_derivadas():
+    global carpeta_archivos, ruta_error_txt, ruta_error_largo_campos, ruta_columna_tipo
+    global ruta_alertas, ruta_redondeo, log_exitoso, ruta_inicio_campo, ruta_entidad_cuenta
+    global ruta_filler, ruta_justificacion_contable, ruta_duplicados, ruta_monto_mayor
+
+    carpeta_archivos = base_path / "archivos"
+    ruta_error_txt = str(base_path / "errores.txt")
+    ruta_error_largo_campos = str(base_path / "02 - errores_largo_campos.xlsx")
+    ruta_columna_tipo = str(base_path / "03 - errores_columna_tipo.xlsx")
+    ruta_alertas = str(base_path / "04 - alertas_campos.xlsx")
+    ruta_redondeo = str(base_path / "05 - errores_redondeo.xlsx")
+    log_exitoso = str(base_path / "log.txt")
+    ruta_inicio_campo = str(base_path / "06 - errores_inicio_numero_cuenta.xlsx")
+    ruta_entidad_cuenta = str(base_path / "07 - errores_entidad_cuenta.xlsx")
+    ruta_filler = str(base_path / "08 - errores_filler.xlsx")
+    ruta_justificacion_contable = str(base_path / "09 - errores_justificacion.xlsx")
+    ruta_duplicados = str(base_path / "ALERTA_DUPLICADOS.xlsx")
+    ruta_monto_mayor = str(base_path / "montos_mayores.xlsx")
+
+
+def _cargar_config_externa():
+    global base_path, RUTA_SERVIDOR_REPORTES, NOMBRE_ARCHIVO_MAESTRO
+
+    ruta_config = _ubicar_config_ini()
+    if not ruta_config.exists():
+        return
+
+    try:
+        config = configparser.ConfigParser()
+        config.read(ruta_config, encoding="utf-8")
+        seccion = config["Rutas"] if config.has_section("Rutas") else {}
+
+        if "base_path" in seccion:
+            base_path = Path(seccion["base_path"])
+        if "ruta_servidor_reportes" in seccion:
+            RUTA_SERVIDOR_REPORTES = seccion["ruta_servidor_reportes"]
+        if "nombre_archivo_maestro" in seccion:
+            NOMBRE_ARCHIVO_MAESTRO = seccion["nombre_archivo_maestro"]
+
+        escribir(f"✔ Configuración externa cargada desde: {ruta_config}")
+    except Exception as e:
+        escribir(f"⚠️ No se pudo leer '{ruta_config}' ({e}). Se usan los valores por defecto.")
+
+
+_cargar_config_externa()
+_recalcular_rutas_derivadas()
 

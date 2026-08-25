@@ -80,21 +80,21 @@ def obtener_datos(carpeta_archivos, clave, exts, omitir):
                 
                 try:
                     if extension == ".xlsb":
-                        try:
-                            df = pd.read_excel(archivo, skiprows=6, dtype=str, engine='calamine')
-                            escribir("Archivo .xlsb leído con éxito usando 'calamine'")
-                        except ImportError:
-                            df = pd.read_excel(archivo, skiprows=6, dtype=str, engine='pyxlsb')
-                            escribir("Archivo .xlsb leído con éxito usando 'pyxlsb'")
+                        df = pd.read_excel(archivo, skiprows=6, dtype=str, engine='pyxlsb')
+                        escribir("Archivo .xlsb leído con éxito usando 'pyxlsb'")
                     elif extension in [".xlsx", ".xlsm"]:
                         df = pd.read_excel(archivo, skiprows=6, dtype=str, engine='openpyxl')
                         escribir(f"Archivo {extension} leído con éxito usando 'openpyxl'")
                     else:
                         df = pd.read_excel(archivo, skiprows=6, dtype=str)
                         escribir(f"Archivo {extension} leído con éxito usando el motor por defecto")
+                except PermissionError:
+                    escribir(f"No se pudo leer el archivo {archivo.name}: es posible que esté abierto en Excel u otro programa. Ciérrelo e intente de nuevo.")
+                    escribir("Se continuará con el siguiente archivo.")
+                    continue
                 except Exception as e:
                     escribir(f"Error al leer el archivo {archivo.name} con extensión {extension}: {str(e)}")
-                    escribir("Se continuará con el siguiente archivo.")
+                    escribir("Verifique que el archivo no esté dañado o protegido con contraseña. Se continuará con el siguiente archivo.")
                     continue
                 df = recortar_footer_dinamico(df)  # Corte dinámico del footer
                 validar_columnas(df, archivo.name)
@@ -104,7 +104,11 @@ def obtener_datos(carpeta_archivos, clave, exts, omitir):
                 datos.append(df)
 
         if not datos:
-            raise Exception("No hay archivos válidos para procesar".upper())
+            raise Exception(
+                "No hay archivos válidos para procesar. Verifique que el archivo esté en la carpeta "
+                f"'{carpeta_archivos}', que su nombre contenga '{clave}', y que su extensión sea una de {sorted(exts)}."
+                .upper()
+            )
         return datos
     except Exception as e:
         raise

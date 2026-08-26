@@ -66,6 +66,12 @@ def test_largo_campos_ignora_valores_vacios(capturar_exportar_errores):
     assert capturado_vacio(capturar_exportar_errores)
 
 
+def test_largo_campos_ignora_valores_nan(capturar_exportar_errores):
+    df = df_de_filas({"Cuenta a afectar": None})
+    validaciones.validar_largo_campos(df)
+    assert capturado_vacio(capturar_exportar_errores)
+
+
 # ---------------------------------------------------------------------------
 # validar_campos_vacios
 # ---------------------------------------------------------------------------

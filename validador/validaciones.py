@@ -13,8 +13,8 @@ def validar_largo_campos(df):
         if campo not in df.columns:
             continue
 
-        # Validar solo campos con dato
-        df_validar = df[df[campo] != ""]
+        # Validar solo campos con dato (excluye vacíos reales y NaN)
+        df_validar = df[df[campo].notna() & (df[campo] != "")]
         if isinstance(regla, int):
             errores = df_validar[df_validar[campo].str.len() != regla]
         elif isinstance(regla, list):
